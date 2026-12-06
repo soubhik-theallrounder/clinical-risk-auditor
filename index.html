@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Clinical Risk Model Auditor — calibration, shift &amp; net benefit</title>
+<meta name="description" content="Train a clinical risk model on a simulated hospital, then audit it on shifted hospitals: discrimination (AUROC), calibration (ECE, slope), subgroup gaps and decision-curve net benefit. Runs in your browser on synthetic data.">
+<style>
+:root{--bg:#0d1117;--panel:#161b22;--line:#30363d;--txt:#e6edf3;--mut:#8b949e;--acc:#58a6ff;--bad:#f85149;--ok:#3fb950}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--txt);font:16px/1.6 -apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif}
+main{max-width:1040px;margin:0 auto;padding:32px 20px 80px}a{color:var(--acc)}h1{font-size:2rem;margin:.2em 0}h2{margin-top:2em;border-bottom:1px solid var(--line);padding-bottom:.3em}
+.sub{color:var(--mut);max-width:780px}.pill{display:inline-block;border:1px solid var(--line);border-radius:99px;padding:2px 10px;font-size:.78rem;color:var(--mut);margin-right:6px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px;margin:14px 0}.grid{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(310px,1fr))}
+.warn{border-color:#9e6a03;background:#1f1a0e;color:#e3b341;font-size:.9rem}
+label{color:var(--mut);font-size:.9rem;display:block;margin-top:8px}input[type=range]{width:100%}button{background:#238636;color:#fff;border:0;border-radius:6px;padding:9px 16px;cursor:pointer;font-size:.95rem}
+canvas{width:100%;height:auto;background:#0d1117;border:1px solid var(--line);border-radius:8px}table{border-collapse:collapse;width:100%;font-size:.88rem}th,td{border-bottom:1px solid var(--line);padding:5px 8px;text-align:right}th:first-child,td:first-child{text-align:left}
+.val{color:var(--txt);font-weight:600}.small{font-size:.85rem;color:var(--mut)}.bad{color:var(--bad)}.ok{color:var(--ok)}code{background:#21262d;padding:1px 5px;border-radius:4px}
+</style></head><body><main>
+<span class="pill">Healthcare ML</span><span class="pill">Model auditing</span><span class="pill">Runs in your browser</span>
+<h1>Clinical Risk Model Auditor</h1>
+<p class="sub">A risk model that looks excellent at the hospital that trained it can quietly become <i>miscalibrated</i> elsewhere, even when its ranking (AUROC) barely moves. This page simulates a patient cohort with a known data-generating process, trains a logistic-regression risk model at "Hospital A", then audits it at hospitals whose patients, measurements or care pathways differ. Everything is computed live.</p>
+<div class="card warn"><b>Simulated data only.</b> No real patients, no clinical advice. The point is the evaluation methodology.</div>
+
+<h2>1 · Configure the shift</h2>
+<div class="card"><div class="grid">
+<div><label>Hospital B — older population: +<span class="val" id="vAge">12</span> years mean age<input id="age" type="range" min="0" max="25" value="12"></label>
+<label>Hospital C — glucose assay offset: +<span class="val" id="vGlu">15</span> mg/dL<input id="glu" type="range" min="0" max="40" value="15"></label></div>
+<div><label>Hospital D — event prevalence change (baseline log-odds shift): <span class="val" id="vPrev">+0.9</span><input id="prev" type="range" min="-10" max="20" value="9"></label>
+<label>Cohort size per hospital: <span class="val" id="vN">4000</span><input id="n" type="range" min="1000" max="10000" step="500" value="4000"></label></div>
+<div><label>Random seed<input id="seed" type="number" value="7" min="1" style="width:100%;background:#21262d;color:#e6edf3;border:1px solid #30363d;border-radius:6px;padding:6px"></label><br><button id="run">Train &amp; audit</button><p class="small" id="msg"></p></div>
+</div></div>
+
+<h2>2 · Scorecard</h2>
+<div class="card"><table id="score"><tr><td>Run the audit.</td></tr></table><p class="small">ECE = expected calibration error (10 equal-width bins). Slope &lt; 1 means predictions are over-confident; &gt; 1 under-confident. "Calibration-in-the-large" is mean predicted risk minus observed rate.</p></div>
+
+<h2>3 · Reliability diagrams</h2><div class="grid" id="rel"></div>
+<h2>4 · Decision-curve net benefit</h2>
+<div class="card"><p class="small">Net benefit = TP/N − FP/N · pt/(1−pt) for treating patients whose predicted risk exceeds threshold pt. Compared with "treat all" and "treat none".</p><div class="grid" id="dca"></div></div>
+<h2>5 · Subgroup audit (Hospital B)</h2>
+<div class="card"><table id="sub"></table></div>
+<h2>6 · Can a cheap fix repair it?</h2>
+<div class="card"><p class="small">Intercept-only recalibration re-estimates just the baseline risk on a small local sample (here 500 patients) and leaves the model's ranking untouched. Compare ECE before and after.</p><table id="fix"></table></div>
+<h2>7 · Method</h2>
+<div class="card"><ul>
+<li><b>Generator.</b> Features: age, systolic BP, BMI, fasting glucose, smoker, family history, sex. Outcome ~ Bernoulli(σ(η)) with η a fixed linear predictor plus an age×glucose interaction the model cannot express, so even Hospital A is imperfect, like real life.</li>
+<li><b>Model.</b> L2-regularised logistic regression fit by full-batch gradient descent on standardised features (Hospital A training split only).</li>
+<li><b>Shifts.</b> B: covariate shift (older). C: measurement shift (glucose assay offset, labels unchanged). D: prior/prevalence shift (baseline log-odds change).</li>
+<li><b>Metrics.</b> AUROC (rank statistic), Brier score, ECE, calibration slope and intercept via logistic recalibration, net benefit.</li></ul>
+<p class="small"><b>Limitations.</b> Synthetic and low-dimensional; real shifts are messier. Subgroup sizes shrink quickly, so read small gaps with caution. Built by <a href="https://www.linkedin.com/in/soubhikdas-thedeveloper">Soubhik Das</a>. MIT licensed.</p></div>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+function rng(seed){let a=seed>>>0;return()=>{a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
+const gauss=r=>Math.sqrt(-2*Math.log(r()+1e-12))*Math.cos(2*Math.PI*r());
+const sig=z=>1/(1+Math.exp(-z));
+const FEATS=['age','sbp','bmi','glucose','smoker','famhx','male'];
+function cohort(n,r,{ageShift=0,gluOffset=0,prev=0}){
+  const rows=[];
+  for(let i=0;i<n;i++){
+    const age=Math.min(95,Math.max(18,52+ageShift+12*gauss(r)));
+    const male=r()<.48?1:0;
+    const sbp=118+0.5*(age-50)+14*gauss(r)+3*male;
+    const bmi=Math.max(16,26+0.03*(age-50)+4.5*gauss(r));
+    const glu=95+0.25*(age-50)+0.9*(bmi-26)+14*gauss(r);
+    const smoker=r()<.22?1:0, famhx=r()<.18?1:0;
+    const eta=-4.1+0.045*(age-50)+0.018*(sbp-120)+0.04*(bmi-26)+0.022*(glu-95)+0.6*smoker+0.5*famhx+0.25*male
+              +0.0016*(age-50)*(glu-95)+prev;           // interaction the linear model cannot capture
+    const y=r()<sig(eta)?1:0;
+    rows.push({x:[age,sbp,bmi,glu+gluOffset,smoker,famhx,male],y,age,male,truep:sig(eta)});
+  }
+  return rows;
+}
+function standardizer(rows){const d=rows[0].x.length,m=Array(d).fill(0),s=Array(d).fill(0);
+  rows.forEach(r=>r.x.forEach((v,j)=>m[j]+=v/rows.length));rows.forEach(r=>r.x.forEach((v,j)=>s[j]+=(v-m[j])**2/rows.length));return{m,s:s.map(v=>Math.sqrt(v)||1)}}
+function fit(rows,st,l2=1e-3,iters=600,lr=0.3){
+  const d=rows[0].x.length,w=Array(d).fill(0);let b=0;const n=rows.length;
+  const X=rows.map(r=>r.x.map((v,j)=>(v-st.m[j])/st.s[j]));
+  for(let it=0;it<iters;it++){const g=Array(d).fill(0);let gb=0;
+    for(let i=0;i<n;i++){let z=b;for(let j=0;j<d;j++)z+=w[j]*X[i][j];const e=sig(z)-rows[i].y;gb+=e/n;for(let j=0;j<d;j++)g[j]+=e*X[i][j]/n;}
+    for(let j=0;j<d;j++)w[j]-=lr*(g[j]+l2*w[j]);b-=lr*gb;}
+  return{w,b,st};
+}
+const predict=(mod,row)=>{let z=mod.b;for(let j=0;j<mod.w.length;j++)z+=mod.w[j]*(row.x[j]-mod.st.m[j])/mod.st.s[j];return{z,p:sig(z)}};
+function auroc(p,y){const idx=p.map((_,i)=>i).sort((a,b)=>p[a]-p[b]);let rank=Array(p.length),i=0;
+  while(i<idx.length){let j=i;while(j+1<idx.length&&p[idx[j+1]]===p[idx[i]])j++;const r=(i+j)/2+1;for(let k=i;k<=j;k++)rank[idx[k]]=r;i=j+1;}
+  let n1=0,s=0;y.forEach((v,k)=>{if(v){n1++;s+=rank[k]}});const n0=y.length-n1;return n1&&n0?(s-n1*(n1+1)/2)/(n1*n0):NaN}
+const brier=(p,y)=>p.reduce((a,v,i)=>a+(v-y[i])**2,0)/p.length;
+function bins(p,y,B=10){const o=Array.from({length:B},()=>({n:0,sp:0,sy:0}));p.forEach((v,i)=>{const k=Math.min(B-1,Math.floor(v*B));o[k].n++;o[k].sp+=v;o[k].sy+=y[i]});return o}
+const ece=(p,y)=>bins(p,y).reduce((a,b)=>a+(b.n?b.n/p.length*Math.abs(b.sp/b.n-b.sy/b.n):0),0);
+function recal(z,y){ // logistic regression y ~ a + b*z (Newton)
+  let a=0,b=1;for(let it=0;it<25;it++){let g0=0,g1=0,h00=0,h01=0,h11=0;
+    for(let i=0;i<z.length;i++){const p=sig(a+b*z[i]),w=p*(1-p);g0+=p-y[i];g1+=(p-y[i])*z[i];h00+=w;h01+=w*z[i];h11+=w*z[i]*z[i];}
+    const det=h00*h11-h01*h01+1e-12;a-=(h11*g0-h01*g1)/det;b-=(-h01*g0+h00*g1)/det;}return{a,b}}
+function interceptOnly(z,y){let a=0;for(let it=0;it<30;it++){let g=0,h=0;for(let i=0;i<z.length;i++){const p=sig(a+z[i]);g+=p-y[i];h+=p*(1-p);}a-=g/(h+1e-12);}return a}
+function netBenefit(p,y,pt){let tp=0,fp=0;p.forEach((v,i)=>{if(v>=pt){y[i]?tp++:fp++}});const n=p.length;return tp/n-fp/n*pt/(1-pt)}
+
+function evaluate(name,rows,mod){
+  const pr=rows.map(r=>predict(mod,r)),p=pr.map(o=>o.p),z=pr.map(o=>o.z),y=rows.map(r=>r.y);
+  const rc=recal(z,y);
+  return{name,rows,p,z,y,auc:auroc(p,y),brier:brier(p,y),ece:ece(p,y),slope:rc.b,int:rc.a,
+    prev:y.reduce((a,b)=>a+b,0)/y.length,meanp:p.reduce((a,b)=>a+b,0)/p.length};
+}
+function drawRel(host,ev){
+  const cv=document.createElement('canvas');cv.width=520;cv.height=420;const x=cv.getContext('2d');
+  const L=48,T=30,w=450,h=340;x.fillStyle='#e6edf3';x.font='bold 14px sans-serif';x.fillText(`${ev.name} — ECE ${ev.ece.toFixed(3)}, slope ${ev.slope.toFixed(2)}`,L,20);
+  x.strokeStyle='#30363d';x.fillStyle='#8b949e';x.font='11px sans-serif';
+  for(let i=0;i<=5;i++){const v=i/5;x.beginPath();x.moveTo(L,T+h-h*v);x.lineTo(L+w,T+h-h*v);x.stroke();x.fillText((v*100)+'%',8,T+h-h*v+4);x.fillText((v*100)+'%',L+w*v-8,T+h+16);}
+  x.fillText('predicted risk',L+w/2-35,T+h+34);x.setLineDash([5,5]);x.beginPath();x.moveTo(L,T+h);x.lineTo(L+w,T);x.stroke();x.setLineDash([]);
+  const b=bins(ev.p,ev.y);x.strokeStyle='#58a6ff';x.fillStyle='#58a6ff';x.lineWidth=2;x.beginPath();let first=true;
+  b.forEach((o,k)=>{if(!o.n)return;const px=L+w*(o.sp/o.n),py=T+h-h*(o.sy/o.n);first?x.moveTo(px,py):x.lineTo(px,py);first=false;});x.stroke();
+  b.forEach(o=>{if(!o.n)return;x.beginPath();x.arc(L+w*(o.sp/o.n),T+h-h*(o.sy/o.n),2+4*Math.sqrt(o.n/ev.p.length),0,7);x.fill()});
+  host.appendChild(cv);
+}
+function drawDCA(host,ev){
+  const cv=document.createElement('canvas');cv.width=520;cv.height=380;const x=cv.getContext('2d');
+  const L=52,T=30,w=446,h=300,pts=[];for(let t=0.02;t<=0.5;t+=0.02)pts.push(t);
+  const m=ev.prev;const all=pts.map(t=>m-(1-m)*t/(1-t)),mod=pts.map(t=>netBenefit(ev.p,ev.y,t));
+  const lo=-0.05,hi=Math.max(0.01,...mod,m);const Y=v=>T+h-h*(Math.max(lo,v)-lo)/(hi-lo);
+  x.fillStyle='#e6edf3';x.font='bold 14px sans-serif';x.fillText(`${ev.name} — net benefit`,L,20);
+  x.strokeStyle='#30363d';x.fillStyle='#8b949e';x.font='11px sans-serif';
+  [0,.1,.2,.3,.4,.5].forEach(t=>{const px=L+w*t/0.5;x.fillText((t*100)+'%',px-8,T+h+16);x.beginPath();x.moveTo(px,T);x.lineTo(px,T+h);x.stroke()});
+  x.fillText('threshold probability',L+w/2-50,T+h+34);x.beginPath();x.moveTo(L,Y(0));x.lineTo(L+w,Y(0));x.stroke();x.fillText('treat none',L+w-60,Y(0)-4);
+  const line=(arr,c,dash)=>{x.strokeStyle=c;x.lineWidth=2;x.setLineDash(dash||[]);x.beginPath();arr.forEach((v,i)=>{const px=L+w*pts[i]/0.5;i?x.lineTo(px,Y(v)):x.moveTo(px,Y(v))});x.stroke();x.setLineDash([])};
+  line(all,'#8b949e',[6,4]);line(mod,'#3fb950');x.fillStyle='#3fb950';x.fillText('model',L+8,T+12);x.fillStyle='#8b949e';x.fillText('- - treat all',L+60,T+12);
+  host.appendChild(cv);
+}
+function run(){
+  $('msg').textContent='Running…';
+  setTimeout(()=>{
+    const seed=+$('seed').value||7,n=+$('n').value,r=rng(seed);
+    const A=cohort(Math.round(n*1.5),r,{}),split=Math.round(n*0.75);
+    const train=A.slice(0,split),testA=A.slice(split);
+    const st=standardizer(train),mod=fit(train,st);
+    const B=cohort(n,r,{ageShift:+$('age').value}),C=cohort(n,r,{gluOffset:+$('glu').value}),D=cohort(n,r,{prev:+$('prev').value/10});
+    const evs=[evaluate('A (held-out, same hospital)',testA,mod),evaluate('B (older patients)',B,mod),evaluate('C (glucose assay offset)',C,mod),evaluate('D (prevalence change)',D,mod)];
+    // scorecard
+    const f=(v,d=3)=>v.toFixed(d);
+    $('score').innerHTML='<tr><th>hospital</th><th>AUROC</th><th>Brier</th><th>ECE</th><th>cal. slope</th><th>cal.-in-large</th><th>observed rate</th></tr>'+
+      evs.map((e,i)=>`<tr><td>${e.name}</td><td>${f(e.auc)}</td><td>${f(e.brier)}</td><td class="${e.ece>0.05?'bad':'ok'}">${f(e.ece)}</td><td>${f(e.slope,2)}</td><td>${(e.meanp-e.prev>=0?'+':'')+f(e.meanp-e.prev)}</td><td>${(e.prev*100).toFixed(1)}%</td></tr>`).join('');
+    $('rel').innerHTML='';evs.forEach(e=>drawRel($('rel'),e));
+    $('dca').innerHTML='';evs.slice(1).forEach(e=>drawDCA($('dca'),e));
+    // subgroup (B)
+    const eb=evs[1];const grp=(lab,fn)=>{const ix=eb.rows.map((_,i)=>i).filter(i=>fn(eb.rows[i]));const p=ix.map(i=>eb.p[i]),y=ix.map(i=>eb.y[i]);return`<tr><td>${lab}</td><td>${ix.length}</td><td>${f(auroc(p,y))}</td><td>${f(ece(p,y))}</td><td>${(y.reduce((a,b)=>a+b,0)/y.length*100).toFixed(1)}%</td><td>${(p.reduce((a,b)=>a+b,0)/p.length*100).toFixed(1)}%</td></tr>`};
+    $('sub').innerHTML='<tr><th>group</th><th>n</th><th>AUROC</th><th>ECE</th><th>observed</th><th>mean predicted</th></tr>'+
+      grp('female',r=>!r.male)+grp('male',r=>r.male)+grp('age < 55',r=>r.age<55)+grp('age 55–69',r=>r.age>=55&&r.age<70)+grp('age ≥ 70',r=>r.age>=70);
+    // fix
+    const rows=evs.slice(1).map(e=>{const k=Math.min(500,e.rows.length);const a=interceptOnly(e.z.slice(0,k),e.y.slice(0,k));
+      const p2=e.z.slice(k).map(z=>sig(z+a)),y2=e.y.slice(k),p1=e.p.slice(k);
+      return`<tr><td>${e.name}</td><td>${f(ece(p1,y2))}</td><td>${f(ece(p2,y2))}</td><td>${f(brier(p1,y2))}</td><td>${f(brier(p2,y2))}</td><td>${f(a,2)}</td></tr>`});
+    $('fix').innerHTML='<tr><th>hospital</th><th>ECE before</th><th>ECE after</th><th>Brier before</th><th>Brier after</th><th>intercept shift</th></tr>'+rows.join('');
+    $('msg').textContent=`Done. Train n=${train.length}; seed ${seed}.`;
+  },30);
+}
+['age','glu','prev','n'].forEach(id=>$(id).oninput=()=>{$({age:'vAge',glu:'vGlu',prev:'vPrev',n:'vN'}[id]).textContent=id==='prev'?((+$('prev').value/10>=0?'+':'')+(+$('prev').value/10).toFixed(1)):$(id).value});
+$('run').onclick=run;run();
+</script></body></html>
